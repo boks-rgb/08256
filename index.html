@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>복쓰쌤의 보석대화</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React 18 UMD -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <!-- Babel (for JSX) -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-gradient-to-b from-pink-100 via-white to-indigo-100 min-h-screen">
+  <div id="root"></div>
+
+  <!-- JSX Code -->
+  <script type="text/babel">
+    const { useEffect, useMemo, useState } = React;
+
+    const PALETTE = [
+      "bg-rose-100 text-rose-600",
+      "bg-amber-100 text-amber-700",
+      "bg-emerald-100 text-emerald-700",
+      "bg-sky-100 text-sky-700",
+      "bg-violet-100 text-violet-700",
+      "bg-fuchsia-100 text-fuchsia-700",
+      "bg-teal-100 text-teal-700",
+      "bg-orange-100 text-orange-700",
+    ];
+    const colorFor = (i) => PALETTE[i % PALETTE.length];
+    const formatDate = (d) => `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`;
+
+    const VIRTUES = [
+      { key: "감사", name: "감사", easy: "받은 도움에 고마움을 표현해요", emoji: "🙏" },
+      { key: "결의", name: "결의", easy: "마음먹은 일을 끝까지 하려는 다짐이에요", emoji: "🧗" },
+      { key: "겸손", name: "겸손", easy: "잘해도 자랑하지 않고 배워요", emoji: "🙇" },
+      { key: "관용", name: "관용", easy: "다른 사람의 실수를 이해하고 용서해요", emoji: "🤝" },
+      { key: "근면", name: "근면", easy: "부지런히 할 일을 해요", emoji: "🛠️" },
+      { key: "기백함", name: "기백함", easy: "씩씩하고 당당한 태도예요", emoji: "🦁" },
+      { key: "기지", name: "기지", easy: "재치 있게 해결책을 찾아요", emoji: "🧠" },
+      { key: "끈기", name: "끈기", easy: "어려워도 포기하지 않아요", emoji: "🐢" },
+      { key: "너그러움", name: "너그러움", easy: "마음이 넓고 따뜻해요", emoji: "🤗" },
+      { key: "도움", name: "도움", easy: "먼저 나서서 도와요", emoji: "🫱‍🫲" },
+      { key: "명예", name: "명예", easy: "부끄럽지 않게 행동해요", emoji: "🏅" },
+      { key: "목적의식", name: "목적의식", easy: "왜 하는지 알고 집중해요", emoji: "🎯" },
+      { key: "믿음직함", name: "믿음직함", easy: "약속을 지켜 믿을 수 있어요", emoji: "🛡️" },
+    ];
+
+    const storageKey = "gemcards.v1";
+    async function getOrCreateCryptoKey() {
+      const existing = localStorage.getItem("gemcards.aesKeyBase64");
+      if (existing) {
+        const raw = Uint8Array.from(atob(existing), (c) => c.charCodeAt(0));
+        return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+      }
+      const rawKey = crypto.getRandomValues(new Uint8Array(32));
+      localStorage.setItem("gemcards.aesKeyBase64", btoa(String.fromCharCode(...rawKey)));
+      return crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+    }
+    async function encryptText(plain) {
+      const key = await getOrCreateCryptoKey();
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const enc = new TextEncoder().encode(plain);
+      const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc);
+      return `${btoa(String.fromCharCode(...iv))}:${btoa(String.fromCharCode(...new Uint8Array(cipher)))}`;
+    }
+    async function decryptText(payload) {
+      const [ivB64, ctB64] = payload.split(":");
+      const key = await getOrCreateCryptoKey();
+      const iv = Uint8Array.from(atob(ivB64), (c) => c.charCodeAt(0));
+      const ct = Uint8Array.from(atob(ctB64), (c) => c.charCodeAt(0));
+      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+      return new TextDecoder().decode(plain);
+    }
+    const Storage = {
+      async add(card) {
+        const list = JSON.parse(localStorage.getItem(storageKey) || "[]");
+        const cipher = await encryptText(JSON.stringify(card));
+        list.push({ id: crypto.randomUUID(), cipher, tags: card.tags, createdAt: Date.now() });
+        localStorage.setItem(storageKey, JSON.stringify(list));
+      },
+      async list() {
+        const list = JSON.parse(localStorage.getItem(storageKey) || "[]");
+        const out = [];
+        for (const row of list) {
+          try {
+            const plain = await decryptText(row.cipher);
+            out.push({ ...row, card: JSON.parse(plain) });
+          } catch {
+            out.push({ ...row, error: true });
+          }
+        }
+        // 최신순 정렬
+        return out.sort((a,b)=>b.createdAt-a.createdAt);
+      },
+      remove(id) {
+        const list = JSON.parse(localStorage.getItem(storageKey) || "[]").filter(r=>r.id!==id);
+        localStorage.setItem(storageKey, JSON.stringify(list));
+      }
+    };
+
+    function buildWarmSentences(virtueName, name, seed = 0) {
+  // 시드 기반 랜덤(재현 가능)
+  function mulberry32(a){return function(){var t=a+=0x6D2B79F5;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}};
+  const rnd = mulberry32(((Date.now()>>>0) & 0xffff) + seed);
+  const pick = (arr) => arr[Math.floor(rnd()*arr.length)];
+
+  const who = name ? `${name}님` : "너";
+
+  // 미덕별 힌트(없으면 기본)
+  const HINTS = {
+    "근면": { words:["차근차근","부지런히","꾸준히"], emojis:["🧵","🧩","🛠️"] },
+    "용기": { words:["한 걸음","두려움 넘어","담대히"], emojis:["🦊","🛡️","🌟"] },
+    "배려": { words:["살짝 먼저","따뜻하게","부드럽게"], emojis:["💐","🤝","😊"] },
+    "인내": { words:["조금씩","느리지만","끝까지"], emojis:["⏳","🧘","🌱"] },
+    "창의성": { words:["새롭게","다르게","상상으로"], emojis:["💡","✨","🎨"] },
+    "정직": { words:["솔직하게","담백하게","바르게"], emojis:["🪞","🧭","📜"] },
+  };
+  const hint = HINTS[virtueName] || { words:["따뜻하게","차분하게","자신있게"], emojis:["✨","🌿","💎"] };
+
+  // 템플릿 뱅크
+  const PRAISE = [
+    `${who}, 오늘 보여준 ${virtueName}이 참 고마워요 ${pick(hint.emojis)}`,
+    `${who}의 ${virtueName}, 이미 충분히 멋져요 ${pick(hint.emojis)}`,
+    `${virtueName}을(를) 선택한 마음이 빛나요 ${pick(hint.emojis)}`,
+  ];
+  const ACTION = [
+    `${pick(hint.words)} 한 번만 더 해볼까요? 작은 실천이 큰 변화를 만들어요.`,
+    `오늘은 ${virtueName}으로 ${pick(["한 문장 적기","작은 도움 주기","칭찬 한 번 건네기"]) } 해보자!`,
+    `${virtueName} 체크포인트: ${pick(["5분만 집중","깊게 호흡 3번","미소 짓기 😊"])}`,
+  ];
+  const RESILIENCE = [
+    `괜찮아요. 실수해도 다시 하면 돼요—그 용기가 바로 ${virtueName}이에요.`,
+    `속도를 줄여도 좋아요. 멈추지 않는 마음이 ${virtueName}이죠.`,
+    `힘들면 잠깐 쉬어가요. 회복도 ${virtueName}의 일부예요.`,
+  ];
+  const GRATITUDE = [
+    `${who}, 오늘의 너 자신에게 고맙다고 말해볼래요? ${virtueName}을(를) 선택했잖아요.`,
+    `스스로에게 작게 감사해요. ${virtueName}은(는) 이미 시작됐어요.`,
+  ];
+
+  // 의도별로 골고루 뽑아 3문장 구성
+  const bag = [PRAISE, ACTION, RESILIENCE, GRATITUDE].map(pick);
+  const uniq = Array.from(new Set(bag));
+  return uniq.slice(0,3);
+}님` : "너";
+      return [
+        `${who}, ${virtueName}을(를) 선택한 마음이 참 고와요.`,
+        `작은 실천이 큰 변화를 만들어요. 오늘의 ${virtueName}이 반짝여요.`,
+        `괜찮아요, 천천히 해도 좋아요. 다시 해보는 마음이 바로 ${virtueName}이에요.`,
+      ];
+    }
+
+    function VirtueCard({ virtue, onSelect, index }) {
+      const badge = colorFor(index);
+      return (
+        <button
+          onClick={onSelect}
+          className="flex items-center gap-3 p-4 rounded-2xl border shadow-sm hover:shadow-lg transition text-left bg-gradient-to-r from-white via-pink-50 to-indigo-50"
+        >
+          <div className={`w-12 h-12 flex items-center justify-center rounded-full text-xl ${badge}`}>
+            <span aria-hidden>{virtue.emoji}</span>
+          </div>
+          <div>
+            <div className="font-semibold text-lg">{virtue.name}</div>
+            <div className="text-sm text-gray-600">{virtue.easy}</div>
+          </div>
+        </button>
+      );
+    }
+
+    function CardPreview({ dateStr, name, message, virtue }) {
+      return (
+        <div className="max-w-xl w-full mx-auto">
+          <div className="rounded-2xl shadow-lg p-6 bg-gradient-to-br from-white via-indigo-50 to-pink-50 border">
+            <div className="text-sm text-gray-500 mb-2">{dateStr}, {name || "이름 없음"}에게</div>
+            <div className="text-lg leading-relaxed whitespace-pre-wrap">{message}</div>
+            <div className="mt-4 text-right text-sm text-gray-600">(오늘의 미덕: {virtue})</div>
+          </div>
+        </div>
+      );
+    }
+
+    function GemCardApp() {
+      const [step, setStep] = useState("start"); // start | pick | detail | card | vault
+      const [today] = useState(new Date());
+      const dateStr = useMemo(() => formatDate(today), [today]);
+      const [name, setName] = useState("");
+      const [virtue, setVirtue] = useState(null);
+      const [message, setMessage] = useState("");
+      const [saving, setSaving] = useState(false);
+      const [savedToast, setSavedToast] = useState(null);
+      const [savedList, setSavedList] = useState([]);
+      const [reroll, setReroll] = useState(0);
+
+      useEffect(() => { const v = localStorage.getItem("gemcards.name"); if (v) setName(v); }, []);
+      useEffect(() => { if (name) localStorage.setItem("gemcards.name", name); }, [name]);
+      useEffect(() => { (async () => setSavedList(await Storage.list()))(); }, [savedToast, step]);
+
+      const startNew = () => { setVirtue(null); setMessage(""); setStep("start"); };
+
+      return (
+        <div className="min-h-screen">
+          {/* 헤더 */}
+          <header className="sticky top-0 z-10 backdrop-blur bg-white/70 border-b">
+            <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
+              <div className="font-semibold">복쓰쌤의 보석대화</div>
+              <div className="flex items-center gap-2 text-sm">
+                <button onClick={()=>setStep("vault")} className="px-3 py-1 rounded-full border hover:bg-gray-50">보석함 보기</button>
+                <span className="text-gray-500">{dateStr}</span>
+                <button onClick={startNew} className="px-3 py-1 rounded-full bg-indigo-600 text-white hover:bg-indigo-700">오늘의 보석 시작</button>
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-4xl mx-auto px-4 py-6">
+            {step === "start" && (
+              <section className="space-y-6 text-center">
+                <h1 className="text-3xl font-extrabold">복쓰쌤의 보석대화</h1>
+                <p className="text-gray-600">오늘 날짜: <strong>{dateStr}</strong></p>
+                <input className="mt-2 w-full md:w-1/2 mx-auto rounded-xl border p-3" placeholder="이름을 입력하세요" value={name} onChange={(e) => setName(e.target.value)} />
+                <div className="flex gap-2 justify-center">
+                  <button onClick={() => setStep("pick")} disabled={!name} className="px-5 py-3 rounded-2xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">다음</button>
+                  <button onClick={()=>setStep("vault")} className="px-5 py-3 rounded-2xl border">보석함 보기</button>
+                </div>
+              </section>
+            )}
+
+            {step === "pick" && (
+              <section>
+                <h1 className="text-2xl font-bold mb-4">미덕 선택</h1>
+                <div className="grid md:grid-cols-2 gap-3">
+                  {VIRTUES.map((v, i) => (
+                    <VirtueCard key={v.key} virtue={v} index={i} onSelect={() => { setVirtue(v); setStep("detail"); }} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {step === "detail" && virtue && (
+              <section>
+                <h1 className="text-2xl font-bold">{virtue.name}</h1>
+                <p className="text-gray-700">{virtue.easy}</p>
+                <div className="flex items-center justify-between mt-4">
+                  <h2 className="font-semibold">따뜻한 문장 3가지 중 선택</h2>
+                  <button onClick={()=>setReroll(r=>r+1)} className="text-sm px-3 py-1 rounded-full border hover:bg-gray-50">다른 문장 보기 🔄</button>
+                </div>
+                <div className="grid gap-3 mt-2">
+                  {buildWarmSentences(virtue.name, name, reroll).map((m, idx) => (
+                    <button key={idx} onClick={() => { setMessage(m); setStep("card"); }} className="text-left rounded-2xl border p-4 bg-white hover:shadow">{m}</button>
+                  ))}
+                </div>
+              </section>
+            )}
+                </div>
+              </section>
+            )}
+
+            {step === "card" && virtue && (
+              <section className="space-y-6">
+                <h2 className="text-2xl font-bold">보석카드</h2>
+                <CardPreview dateStr={dateStr} name={name} message={message} virtue={virtue.name} />
+                <div className="flex flex-wrap gap-3">
+                  <button onClick={async () => { try { setSaving(true); const record = { dateStr, name, virtueKey: virtue.key, virtueName: virtue.name, message, tags: [virtue.key, virtue.name] }; await Storage.add(record); setSavedToast("보석으로 저장했어요 ✨"); setTimeout(() => setSavedToast(null), 2000); setStep("vault"); } finally { setSaving(false); } }} disabled={saving} className="px-5 py-3 rounded-2xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">{saving ? "저장 중…" : "보석으로 저장"}</button>
+                  <button onClick={startNew} className="px-5 py-3 rounded-2xl border">오늘의 보석 시작</button>
+                  {savedToast && <div className="text-emerald-700 self-center">{savedToast}</div>}
+                </div>
+              </section>
+            )}
+
+            {step === "vault" && (
+              <section className="space-y-4">
+                <div className="flex items-end justify-between">
+                  <h1 className="text-2xl font-bold">보석함 <span className="text-base font-normal text-gray-500">(총 {savedList.length}개)</span></h1>
+                  <button onClick={()=>setStep("start")} className="px-4 py-2 rounded-xl border hover:bg-gray-50">새 보석 만들기</button>
+                </div>
+                {savedList.length === 0 ? (
+                  <div className="text-gray-600">아직 저장된 보석이 없어요. 오늘의 보석을 만들어 보세요 ✨</div>
+                ) : (
+                  <ul className="grid gap-3">
+                    {savedList.map((row, idx) => (
+                      <li key={row.id} className="rounded-2xl border bg-white p-4 flex gap-3 items-start">
+                        <div className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-lg ${colorFor(idx)}`}>💎</div>
+                        <div className="flex-1">
+                          <div className="text-xs text-gray-500 mb-1">{formatDate(new Date(row.createdAt))} · {row.card ? row.card.virtueName : '미상'}</div>
+                          <div className="text-sm leading-relaxed">
+                            {row.card ? row.card.message : <span className="text-red-500">복호화 실패</span>}
+                          </div>
+                        </div>
+                        <button onClick={()=>{ Storage.remove(row.id); setSavedToast("삭제했어요"); setTimeout(()=>setSavedToast(null),1200); setSavedList((prev)=>prev.filter(x=>x.id!==row.id)); }} className="text-xs px-3 py-1 rounded-full border hover:bg-gray-50">삭제</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </main>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<GemCardApp />);
+  </script>
+</body>
+</html>
